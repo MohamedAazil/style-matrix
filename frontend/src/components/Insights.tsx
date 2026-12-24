@@ -22,7 +22,7 @@ function ItemList({ title, items, detail, empty }: {
         <ul className="space-y-2">
           {items.map((item) => (
             <li key={item.id} className="flex items-center gap-3">
-              <img src={item.url} alt="" loading="lazy" className="w-11 h-11 rounded-lg bg-zinc-200 object-contain shrink-0" />
+              <img src={item.url} alt="" loading="lazy" className="w-11 h-11 rounded-lg bg-tile object-contain shrink-0" />
               <span className="text-sm truncate grow">{item.name || getCategoryName(item.category)}</span>
               <span className="text-xs text-muted-foreground whitespace-nowrap">{detail(item)}</span>
             </li>
@@ -61,7 +61,7 @@ export default function Insights() {
   if (!data) {
     return (
       <div aria-busy="true" aria-label="Loading" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-24 rounded-2xl border bg-muted animate-pulse" />)}
+        {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-24 rounded-2xl border skeleton" />)}
       </div>
     );
   }

@@ -44,13 +44,15 @@ export function Login() {
     }
   };
 
-  if (session) return <Navigate to="/wardrobe" replace />;
+  if (session) return <Navigate to="/" replace />;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md shadow-2xl">
+    <div className="relative flex min-h-dvh items-center justify-center bg-background p-4">
+      <div className="app-backdrop pointer-events-none fixed inset-0" aria-hidden="true" />
+      <Card className="relative w-full max-w-md shadow-2xl">
         <CardHeader className="space-y-1 text-center">
-          <CardTitle className="text-3xl font-bold tracking-tighter">Style Matrix</CardTitle>
+          <img src="/icon.svg" alt="" width={48} height={48} className="mx-auto mb-3 size-12 rounded-2xl shadow-md" />
+          <CardTitle className="text-3xl font-semibold tracking-tight">Style Matrix</CardTitle>
           <CardDescription>
             {isSignUp ? "Create your account" : "Sign in to your wardrobe"}
           </CardDescription>
@@ -100,7 +102,7 @@ export function Login() {
               />
             </div>
 
-            {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
             <Button type="submit" size="lg" disabled={submitting} className="w-full h-11">
               {submitting ? "Please wait..." : isSignUp ? "Create account" : "Sign in"}
@@ -117,7 +119,7 @@ export function Login() {
                 setIsSignUp(!isSignUp);
                 setError("");
               }}
-              className="font-semibold text-indigo-300 hover:text-indigo-200 transition-colors"
+              className="font-semibold text-brand hover:text-brand-soft transition-colors"
             >
               {isSignUp ? "Sign in" : "Create account"}
             </button>

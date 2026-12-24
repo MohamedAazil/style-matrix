@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -6,8 +7,7 @@ import { useToast } from "@/context/ToastContext";
 import { useApi } from "@/hooks/useApi";
 import { CATEGORY_GROUPS, getCategoryName } from "@/lib/categories";
 import type { ClothingItem } from "@/types";
-import { X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { deleteImageFromSupabase } from "../../helper";
 
 interface ItemEditorProps {
@@ -25,14 +25,6 @@ export default function ItemEditor({ item, onClose, onSaved, onDeleted }: ItemEd
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const { apiJson } = useApi();
   const { showToast } = useToast();
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
@@ -68,22 +60,13 @@ export default function ItemEditor({ item, onClose, onSaved, onDeleted }: ItemEd
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Edit item"
-        onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border bg-card p-6 shadow-2xl"
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold">Edit item</h3>
-          <button onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent aria-describedby={undefined} className="max-w-md max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Edit item</DialogTitle>
+        </DialogHeader>
 
-        <div className="h-40 rounded-lg bg-zinc-200 mb-5">
+        <div className="h-44 rounded-xl bg-tile mb-5">
           <img src={item.image_url} alt={getCategoryName(item.category)} className="w-full h-full object-contain" />
         </div>
 
@@ -138,12 +121,12 @@ export default function ItemEditor({ item, onClose, onSaved, onDeleted }: ItemEd
               </div>
             </div>
           ) : (
-            <Button variant="ghost" onClick={() => setConfirmingDelete(true)} className="w-full text-red-400 hover:text-red-300">
+            <Button variant="ghost" onClick={() => setConfirmingDelete(true)} className="w-full text-danger hover:text-danger">
               Delete item
             </Button>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

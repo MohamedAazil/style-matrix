@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { X } from "lucide-react";
+import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 interface ToastAction {
@@ -51,7 +51,7 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
       <div
         role="status"
         aria-live="polite"
-        className="fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto z-50 flex flex-col items-end gap-2 pointer-events-none"
+        className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 left-4 md:left-auto z-50 flex flex-col items-end gap-2 pointer-events-none"
       >
         <AnimatePresence>
           {toasts.map((toast) => (
@@ -60,10 +60,14 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, x: 24 }}
-              className={`pointer-events-auto w-full md:w-96 flex items-center gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-2xl ${
-                toast.isError ? "border-destructive" : "border-border"
+              role={toast.isError ? "alert" : undefined}
+              className={`pointer-events-auto w-full md:w-96 flex items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm shadow-2xl ${
+                toast.isError ? "border-danger/40" : "border-border"
               }`}
             >
+              {toast.isError
+                ? <CircleAlert className="size-4 shrink-0 text-danger" aria-hidden="true" />
+                : <CircleCheck className="size-4 shrink-0 text-success" aria-hidden="true" />}
               <span className="grow">{toast.message}</span>
               {toast.action && (
                 <button

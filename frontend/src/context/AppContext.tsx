@@ -1,3 +1,5 @@
+import { resetPlan } from "@/lib/money/api";
+import { isPublicPath } from "@/lib/publicRoutes";
 import { supabase } from "@/lib/supabaseClient";
 import type { Session, User } from "@supabase/supabase-js";
 import {
@@ -57,7 +59,8 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
     let isInitialized = false;
     const handleSession = async (session: Session | null) => {
       if (!session) {
-        navigate("/login");
+        // Share links stay open to visitors who aren't signed in
+        if (!isPublicPath(window.location.pathname)) navigate("/login");
         return;
       }
       configureSessionUserData(session);
@@ -108,6 +111,7 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
   };
 
   const logout = useCallback(async () => {
+    resetPlan();
     await supabase.auth.signOut();
     setSession(null);
     setUser(null);

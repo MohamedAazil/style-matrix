@@ -6,7 +6,10 @@ import { useToast } from "@/context/ToastContext";
 import { useApi } from "@/hooks/useApi";
 import { getCurrentWeather } from "@/lib/weather";
 import type { Outfit, OutfitSlot, Recommendation, Weather } from "@/types";
-import { Bookmark, CloudSun, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import ProfileSwitcher from "@/components/money/ProfileSwitcher";
+import { isFeatureEnabled, useFeatures } from "@/lib/features";
+import { Bookmark, CloudSun, Shirt, Sparkles, ThumbsDown, ThumbsUp, Vote, Wand2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useState, type FormEvent } from "react";
 import OutfitPieces from "./OutfitPieces";
 
@@ -40,6 +43,10 @@ export default function OutfitIdeas() {
   const { user } = useAppContext();
   const { apiJson } = useApi();
   const { showToast } = useToast();
+  const { data: features } = useFeatures();
+  const tryOnOn = isFeatureEnabled(features, "try_on");
+  const pollsOn = isFeatureEnabled(features, "polls");
+  const [lastPrompt, setLastPrompt] = useState("");
 
   const styleProfile = () => {
     const metadata = user?.user_metadata;
@@ -69,6 +76,7 @@ export default function OutfitIdeas() {
   };
 
   const getRecommendations = async (prompt: string, currentWeather: Weather | null) => {
+    setLastPrompt(prompt);
     setLoading(true);
     setMessage("");
     try {
@@ -76,6 +84,8 @@ export default function OutfitIdeas() {
         prompt,
         weather: currentWeather,
         profile: styleProfile(),
+        // Also switches personal ranking such as the taste model on or off
+        personalize: user?.user_metadata?.use_profile_for_suggestions !== false,
       });
       const results = data.recommendations || [];
       setRecommendations(results);
@@ -168,8 +178,11 @@ export default function OutfitIdeas() {
   };
 
   return (
-    <div className="max-w-5xl">
-      <PageHeader title="Outfit Ideas" description="Describe an occasion, the weather or a vibe, and get outfits from your own clothes." />
+    <div>
+      <PageHeader title="Outfit Ideas" description="Describe an occasion, the weather or a vibe, and get outfits from your own clothes.">
+        {/* Switching style profile re-runs the last search so results match it */}
+        <ProfileSwitcher onChange={() => lastPrompt && getRecommendations(lastPrompt, weather)} />
+      </PageHeader>
 
       <div className="rounded-2xl border bg-card p-4 md:p-6 mb-8">
         <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
@@ -206,6 +219,17 @@ export default function OutfitIdeas() {
 
       {!loading && message && <EmptyState icon={Sparkles} title={message} />}
 
+      {!loading && recommendations.length > 1 && pollsOn && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/60 px-4 py-3">
+          <p className="text-sm text-muted-foreground">Can't decide? Let your friends vote on the top picks.</p>
+          <Button size="sm" variant="secondary" asChild>
+            <Link to={`/polls?new=1&options=${recommendations.slice(0, 4).map((result) => outfitKey(result.outfit)).join(",")}`}>
+              <Vote /> Ask friends to pick
+            </Link>
+          </Button>
+        </div>
+      )}
+
       {!loading && recommendations.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-8">
           {recommendations.map((result, index) => {
@@ -217,10 +241,20 @@ export default function OutfitIdeas() {
             });
 
             return (
-              <div key={key} className="rounded-2xl border bg-card overflow-hidden flex flex-col">
+              <div key={key} className="rounded-2xl border bg-card overflow-hidden flex flex-col shadow-xs transition-shadow hover:shadow-md">
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
-                  <span className="text-sm font-semibold">{index === 0 ? "Best match" : `Option ${index + 1}`}</span>
-                  <span className="text-xs text-muted-foreground">{(result.score * 100).toFixed(0)}% match</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="text-sm font-semibold">{index === 0 ? "Best match" : `Option ${index + 1}`}</span>
+                    {(result.taste_adjustment ?? 0) > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-brand"
+                        title="Ranked higher because it matches outfits you've liked"
+                      >
+                        <Wand2 className="size-3" /> Boosted by your taste
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{(result.score * 100).toFixed(0)}% match</span>
                 </div>
 
                 <OutfitPieces pieces={pieces} />
@@ -232,6 +266,16 @@ export default function OutfitIdeas() {
                   <Button size="sm" variant="secondary" disabled={busyOutfit === key || saved[key]} onClick={() => handleSave(result)}>
                     <Bookmark /> {saved[key] ? "Saved" : "Save"}
                   </Button>
+                  {tryOnOn && (
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/try-on?items=${outfitItemIds(result.outfit).join(",")}`}><Shirt /> Try on</Link>
+                    </Button>
+                  )}
+                  {pollsOn && (
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/polls?new=1&options=${key}`}><Vote /> Ask friends</Link>
+                    </Button>
+                  )}
                   <div className="ml-auto flex gap-1">
                     <Button
                       size="icon-sm"

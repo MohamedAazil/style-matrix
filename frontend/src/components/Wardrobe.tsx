@@ -4,9 +4,10 @@ import { useToast } from "@/context/ToastContext";
 import { useApi } from "@/hooks/useApi";
 import { getCategoryName, SLOT_LABELS, WARDROBE_SLOTS } from "@/lib/categories";
 import type { ClothingItem, ItemsResponse, WardrobeSlot } from "@/types";
-import { Droplets, Pencil, Shirt } from "lucide-react";
+import { isFeatureEnabled, useFeatures } from "@/lib/features";
+import { Droplets, Pencil, Plus, Shirt, Tag } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import ItemEditor from "./ItemEditor";
 
 type WardrobeTab = "available" | "laundry";
@@ -35,6 +36,19 @@ export default function Wardrobe() {
   const [washing, setWashing] = useState<number | null>(null);
   const { apiJson, isReady } = useApi();
   const { showToast } = useToast();
+  const { data: features } = useFeatures();
+  const tryOnOn = isFeatureEnabled(features, "try_on");
+  const resaleOn = isFeatureEnabled(features, "resale");
+
+  // The command palette opens a piece here by passing it in the navigation state
+  const location = useLocation();
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const paletteItem = (location.state as { editItem?: ClothingItem } | null)?.editItem ?? null;
+  const openItem = editing ?? (paletteItem && dismissedKey !== location.key ? paletteItem : null);
+  const closeEditor = () => {
+    setEditing(null);
+    setDismissedKey(location.key);
+  };
 
   const requestKey = `${activeTab}|${slot}|${reloadCount}`;
 
@@ -93,7 +107,9 @@ export default function Wardrobe() {
 
   return (
     <div>
-      <PageHeader title="My Wardrobe" description="Your clothes, and what's in the wash." />
+      <PageHeader title="My Wardrobe" description="Your clothes, and what's in the wash.">
+        <Button asChild><Link to="/upload"><Plus /> Add clothes</Link></Button>
+      </PageHeader>
 
       <div role="tablist" className="flex gap-1 mb-4 border-b">
         {([["available", "Available"], ["laundry", "In the Wash"]] as const).map(([tab, label]) => (
@@ -103,7 +119,7 @@ export default function Wardrobe() {
             aria-selected={activeTab === tab}
             onClick={() => setActiveTab(tab)}
             className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              activeTab === tab ? "border-indigo-400 text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+              activeTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
             {label}{counts && ` (${counts[tab]})`}
@@ -146,18 +162,18 @@ export default function Wardrobe() {
         <>
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
             {data.results.map((item) => (
-              <div key={item.id} className="rounded-xl border bg-card overflow-hidden flex flex-col">
-                <div className="relative aspect-square overflow-hidden bg-zinc-200">
+              <div key={item.id} className="group rounded-2xl border bg-card overflow-hidden flex flex-col shadow-xs transition-shadow hover:shadow-md">
+                <div className="relative aspect-square overflow-hidden bg-tile">
                   <img
                     src={item.image_url}
                     alt={item.name || getCategoryName(item.category)}
                     loading="lazy"
-                    className={`w-full h-full object-contain ${item.in_wash ? "opacity-60 grayscale" : ""}`}
+                    className={`w-full h-full object-contain transition-transform duration-300 group-hover:scale-[1.03] ${item.in_wash ? "opacity-60 grayscale" : ""}`}
                   />
                   <button
                     onClick={() => setEditing(item)}
                     aria-label={`Edit ${item.name || getCategoryName(item.category)}`}
-                    className="absolute top-2 right-2 rounded-full bg-black/70 p-2 text-white hover:bg-black"
+                    className="absolute top-2 right-2 rounded-full bg-black/60 p-2 text-white backdrop-blur hover:bg-black/80"
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
@@ -181,6 +197,20 @@ export default function Wardrobe() {
                       <Droplets /> Mark as washed
                     </Button>
                   )}
+                  {(tryOnOn || resaleOn) && (
+                    <div className="mt-auto flex gap-1 -mx-1 -mb-1 pt-1">
+                      {tryOnOn && (
+                        <Button size="xs" variant="ghost" asChild className="text-muted-foreground">
+                          <Link to={`/try-on?items=${item.id}`} aria-label={`Try on ${item.name || getCategoryName(item.category)}`}><Shirt /> Try on</Link>
+                        </Button>
+                      )}
+                      {resaleOn && (
+                        <Button size="xs" variant="ghost" asChild className="text-muted-foreground">
+                          <Link to={`/resell?item=${item.id}`} aria-label={`Resell ${item.name || getCategoryName(item.category)}`}><Tag /> Resell</Link>
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -196,16 +226,17 @@ export default function Wardrobe() {
         </>
       )}
 
-      {editing && (
+      {openItem && (
         <ItemEditor
-          item={editing}
-          onClose={() => setEditing(null)}
+          key={openItem.id}
+          item={openItem}
+          onClose={closeEditor}
           onSaved={() => {
-            setEditing(null);
+            closeEditor();
             reload();
           }}
           onDeleted={() => {
-            setEditing(null);
+            closeEditor();
             reload();
           }}
         />

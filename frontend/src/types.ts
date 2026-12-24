@@ -29,6 +29,9 @@ export type Outfit = Partial<Record<OutfitSlot, OutfitItem>>;
 export interface Recommendation {
   score: number;
   outfit: Outfit;
+  // Set when the taste model re-ranked the results (backend/app/moat/taste.py)
+  taste_adjustment?: number;
+  previous_rank?: number;
 }
 
 export interface Weather {

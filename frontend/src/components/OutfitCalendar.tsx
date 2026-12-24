@@ -118,7 +118,7 @@ export default function OutfitCalendar() {
     <div className="max-w-5xl pb-8">
       <PageHeader title="Calendar" description="What you wore, and the outfits you saved." />
 
-      {failed && <p className="text-sm text-red-400 mb-4">Couldn't load your calendar. Please try again.</p>}
+      {failed && <p className="text-sm text-danger mb-4">Couldn't load your calendar. Please try again.</p>}
 
       <div className="rounded-2xl border bg-card p-3 md:p-5 mb-6">
         <div className="flex items-center justify-between mb-4">
@@ -145,10 +145,10 @@ export default function OutfitCalendar() {
                 onClick={() => setSelectedDay(key)}
                 className={`relative aspect-square overflow-hidden rounded-lg border text-left transition-colors ${
                   selectedDay === key ? "border-indigo-400" : "border-transparent hover:border-border"
-                } ${thumbnail ? "bg-zinc-200" : "bg-muted/40"}`}
+                } ${thumbnail ? "bg-tile" : "bg-muted/40"}`}
               >
-                {thumbnail && <img src={thumbnail.url} alt="" className="absolute inset-0 w-full h-full object-contain" />}
-                <span className={`absolute top-1 left-1 rounded px-1 text-xs ${thumbnail ? "bg-black/70 text-white" : ""} ${key === today ? "font-bold text-indigo-300" : ""}`}>
+                {thumbnail && <img loading="lazy" decoding="async" src={thumbnail.url} alt="" className="absolute inset-0 w-full h-full object-contain" />}
+                <span className={`absolute top-1 left-1 rounded px-1 text-xs ${thumbnail ? "bg-black/70 text-white" : ""} ${key === today ? "font-bold text-brand" : ""}`}>
                   {index + 1}
                 </span>
                 {outfits.length > 1 && (

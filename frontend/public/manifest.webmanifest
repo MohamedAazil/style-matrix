@@ -1,0 +1,22 @@
+{
+  "id": "/today",
+  "name": "Style Matrix",
+  "short_name": "Style Matrix",
+  "description": "Your AI wardrobe: outfit ideas from the clothes you own.",
+  "start_url": "/today",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "categories": ["lifestyle", "shopping", "productivity"],
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Today's outfit", "short_name": "Today", "url": "/today", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Upcoming events", "short_name": "Events", "url": "/events", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] },
+    { "name": "Trips and packing", "short_name": "Trips", "url": "/trips", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+  ]
+}

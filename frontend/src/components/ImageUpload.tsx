@@ -209,10 +209,10 @@ export default function ImageUpload() {
               exit={{ opacity: 0, x: -20 }}
               className="flex items-center gap-3 rounded-xl border bg-card p-2"
             >
-              <img src={entry.previewUrl} alt="" className="w-14 h-14 rounded-lg bg-zinc-200 object-contain shrink-0" />
+              <img src={entry.previewUrl} alt="" className="w-14 h-14 rounded-lg bg-tile object-contain shrink-0" />
               <div className="min-w-0 grow">
                 <p className="text-sm font-medium truncate">{entry.file.name}</p>
-                <p className={`text-xs flex items-center gap-1 ${entry.status === "failed" ? "text-red-400" : "text-muted-foreground"}`}>
+                <p className={`text-xs flex items-center gap-1 ${entry.status === "failed" ? "text-danger" : "text-muted-foreground"}`}>
                   {entry.status === "done" && <Check className="w-3 h-3" />}
                   {entry.status === "failed" && <CircleAlert className="w-3 h-3" />}
                   {["cleaning", "uploading", "analyzing"].includes(entry.status) && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -223,7 +223,7 @@ export default function ImageUpload() {
                 onClick={() => removeEntry(entry.id)}
                 disabled={loading}
                 aria-label={`Remove ${entry.file.name}`}
-                className="p-2 text-muted-foreground hover:text-red-400 transition-colors disabled:opacity-50"
+                className="p-2 text-muted-foreground hover:text-danger transition-colors disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>

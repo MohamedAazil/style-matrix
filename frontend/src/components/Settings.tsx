@@ -7,6 +7,9 @@ import { useAppContext } from "@/context/AppContext";
 import { useToast } from "@/context/ToastContext";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { MorningNotifications } from "./daily/MorningNotifications";
+import AppearanceSettings from "./shell/AppearanceSettings";
+import { useLocation } from "react-router-dom";
 
 const GENDER_OPTIONS = [
   { value: "female", label: "Female" },
@@ -42,6 +45,13 @@ export default function Settings() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { user, logout } = useAppContext();
   const { showToast } = useToast();
+  const location = useLocation();
+
+  // Links like /settings#profile land on that section
+  useEffect(() => {
+    if (location.hash !== "#profile" && location.hash !== "#appearance") return;
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [location.hash]);
 
   const [avatarUrl, setAvatarUrl] = useState("");
   const [saving, setSaving] = useState(false);
@@ -139,7 +149,7 @@ export default function Settings() {
 
   return (
     <div className="max-w-xl pb-8">
-      <PageHeader title="Settings" description="Your profile and how it shapes your suggestions." />
+      <PageHeader title="Settings" description="Your profile, how it shapes your suggestions, your theme and your morning outfit." />
 
       <form onSubmit={handleSave} className="space-y-6">
         <div className="flex items-center gap-4 rounded-2xl border bg-card p-4">
@@ -165,7 +175,7 @@ export default function Settings() {
           </div>
         </div>
 
-        <div className="rounded-2xl border bg-card p-4 space-y-4">
+        <div id="profile" className="scroll-mt-24 rounded-2xl border bg-card p-4 space-y-4">
           <h3 className="text-sm font-semibold">Style profile</h3>
           <div className="grid sm:grid-cols-2 gap-4">
             {selectField("gender", "Gender", GENDER_OPTIONS)}
@@ -179,7 +189,7 @@ export default function Settings() {
               type="checkbox"
               checked={useProfile}
               onChange={(e) => setUseProfile(e.target.checked)}
-              className="mt-0.5 size-4 accent-indigo-500"
+              className="mt-0.5 size-4"
             />
             <span>
               Use my style profile for outfit suggestions
@@ -193,6 +203,14 @@ export default function Settings() {
           <Button type="button" variant="ghost" onClick={logout}>Log out</Button>
         </div>
       </form>
+
+      <div className="mt-8">
+        <AppearanceSettings />
+      </div>
+
+      <div className="mt-8">
+        <MorningNotifications />
+      </div>
     </div>
   );
 }

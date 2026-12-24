@@ -14,7 +14,7 @@ export default function OutfitPieces({ pieces }: { pieces: Piece[] }) {
   return (
     <div className={`grid gap-1 p-1 ${columnsFor(pieces.length)}`}>
       {pieces.map((piece) => (
-        <div key={piece.key} className="relative aspect-square overflow-hidden rounded-lg bg-zinc-200">
+        <div key={piece.key} className="relative aspect-square overflow-hidden rounded-lg bg-tile">
           <img src={piece.url} alt={piece.label} loading="lazy" className="w-full h-full object-contain" />
           <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-white">
             {piece.label}
