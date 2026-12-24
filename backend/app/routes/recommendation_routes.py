@@ -14,5 +14,6 @@ def get_recommendation(req: RecommendRequest, db: Session = Depends(get_db), use
         db=db,
         weather=req.weather.model_dump() if req.weather else None,
         profile=req.profile.model_dump() if req.profile else None,
+        personalize=req.personalize,
     )
     return {"recommendations": outfits, "status_code": 200}

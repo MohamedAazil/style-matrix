@@ -53,6 +53,8 @@ class RecommendRequest(BaseModel):
     prompt: str = Field(default="", max_length=500)
     weather: Optional[Weather] = None
     profile: Optional[StyleProfile] = None
+    # Follows the "use my profile for suggestions" setting; also switches feature hooks like the taste model
+    personalize: bool = True
 
 class FeedbackRequest(BaseModel):
     item_ids: List[int] = Field(min_length=1)

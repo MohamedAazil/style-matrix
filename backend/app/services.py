@@ -13,6 +13,7 @@ from sqlalchemy import text
 from app.crud import get_user
 from app.database import get_db
 from app.models import Feedback
+from app.suggestion_hooks import SuggestionContext, extra_context, rerank
 from app.outfit_rules import SLOT_CATEGORIES, WASH_DAYS, feedback_adjustment, slots_for_prompt, style_context, wants_outer_layer
 from app.util import parse_pgvector , vector_to_pgvector
 from app.ai.recommendation.compatibility_model import CompatibilityModel
@@ -203,13 +204,16 @@ def encode_text(prompt: str):
     # Normalize
     return text_features / text_features.norm(dim=-1, keepdim=True)
 
-def suggest_outfit_from_text(prompt: str, db: Session, user_id: str, weather: dict | None = None, profile: dict | None = None):
+def suggest_outfit_from_text(prompt: str, db: Session, user_id: str, weather: dict | None = None, profile: dict | None = None, personalize: bool = True):
     user = get_user(db, user_id)
     prompt = prompt.strip() or DEFAULT_PROMPT
+    hook_context = SuggestionContext(
+        db=db, user_db_id=user.id, prompt=prompt, weather=weather, profile=profile, personalize=personalize,
+    )
 
-    # 1. Encode the text prompt, leaning it towards the weather and profile
+    # 1. Encode the text prompt, leaning it towards the weather, profile and any feature hooks
     text_features = encode_text(prompt)
-    context = style_context(weather, profile)
+    context = ", ".join(part for part in (style_context(weather, profile), extra_context(hook_context)) if part)
     if context:
         text_features = (1 - CONTEXT_WEIGHT) * text_features + CONTEXT_WEIGHT * encode_text(context)
         text_features = text_features / text_features.norm(dim=-1, keepdim=True)
@@ -232,6 +236,8 @@ def suggest_outfit_from_text(prompt: str, db: Session, user_id: str, weather: di
             FROM clothing_items
             WHERE user_id = :user_id
             AND category::int = ANY(:categories)
+            AND embedding IS NOT NULL
+            AND resale_status IS DISTINCT FROM 'sold'
             -- Items in the wash stay out of suggestions, matching the wardrobe page
             AND (last_worn_date IS NULL OR last_worn_date <= NOW() - make_interval(days => :wash_days))
             ORDER BY similarity DESC
@@ -274,5 +280,6 @@ def suggest_outfit_from_text(prompt: str, db: Session, user_id: str, weather: di
         embeddings_cache=local_embeddings_cache, # Pass the freshly pulled vectors
         feedback=feedback,
     )
-    
-    return outfits
+
+    # 4. Let registered features (e.g. the taste model) adjust the ranking
+    return rerank(hook_context, outfits)

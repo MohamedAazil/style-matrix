@@ -10,14 +10,14 @@ from sqlalchemy import insert
 from app.models import ClothingItem, SavedOutfit, WearEvent
 from app.outfit_rules import MAX_CATEGORY, SLOT_CATEGORIES, WASH_DAYS, slot_for_category
 from app.background import remove_background
+from app.wardrobe_ops import ACTIVE_ITEM_SQL, get_owned_items, outfit_item, record_wear
 from PIL import Image, UnidentifiedImageError
 from io import BytesIO
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal
 import asyncio
 import httpx
 import os
-import uuid
 from urllib.parse import urlsplit, unquote
 
 
@@ -40,33 +40,10 @@ def is_allowed_image_url(url: str) -> bool:
         and ".." not in unquote(parts.path)
     )
 
-def get_owned_items(db: Session, user_id: int, item_ids: list[int]) -> list[ClothingItem]:
-    """Every requested item, in the order asked for, or a 404 if any of them isn't this user's."""
-    wanted = list(dict.fromkeys(item_ids))
-    items = db.query(ClothingItem).filter(ClothingItem.id.in_(wanted), ClothingItem.user_id == user_id).all()
-    if len(items) != len(wanted):
-        raise HTTPException(status_code=404, detail="Item not found")
-    items_by_id = {item.id: item for item in items}
-    return [items_by_id[item_id] for item_id in wanted]
-
 @router.post("/wear-today")
 def wear_today(req: WearTodayRequest ,db: Session = Depends(get_db), user_id = Depends(get_current_user)):
     user = get_user(db=db, user_id=user_id)
-    if not req.item_ids:
-        raise HTTPException(status_code=400, detail="No items provided")
-
-    now = datetime.now(timezone.utc)
-    outfit_key = uuid.uuid4().hex
-    for item in get_owned_items(db, user.id, req.item_ids):
-        db.add(WearEvent(
-            user_id=user.id,
-            item_id=item.id,
-            outfit_key=outfit_key,
-            worn_at=now,
-            previous_last_worn=item.last_worn_date,
-        ))
-        item.last_worn_date = now
-    db.commit()
+    outfit_key = record_wear(db, user.id, req.item_ids)
     return {"response": "Updated clothes worn today", "outfit_key": outfit_key, "status_code": 200}
 
 @router.post("/undo-wear")
@@ -175,7 +152,7 @@ def get_all_items(
         raise HTTPException(status_code=400, detail="Unknown slot")
 
     params = {"user_id": user.id, "wash_days": WASH_DAYS}
-    filters = "user_id = :user_id"
+    filters = f"user_id = :user_id AND {ACTIVE_ITEM_SQL}"
     if slot:
         filters += " AND category::int = ANY(:categories)"
         params["categories"] = SLOT_CATEGORIES[slot]
@@ -237,9 +214,6 @@ def delete_item(item_id: int, db: Session = Depends(get_db), user_id = Depends(g
     db.delete(item)
     db.commit()
     return {"response": "Item deleted"}
-
-def outfit_item(item: ClothingItem) -> dict:
-    return {"id": item.id, "url": item.image_url, "category": item.category}
 
 @router.get("/history")
 def wear_history(
@@ -326,7 +300,7 @@ def wardrobe_insights(db: Session = Depends(get_db), user_id = Depends(get_curre
                    COUNT(w.id) AS wear_count
             FROM clothing_items c
             LEFT JOIN wear_events w ON w.item_id = c.id
-            WHERE c.user_id = :user_id
+            WHERE c.user_id = :user_id AND c.{ACTIVE_ITEM_SQL}
             GROUP BY c.id
         """), {"user_id": user.id, "wash_days": WASH_DAYS}).fetchall()
 
