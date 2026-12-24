@@ -2,9 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Applies a saved light/dark override before first paint (see src/lib/theme.ts)
+      try { document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("sm-color-scheme") || "light dark"; } catch (e) {}
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#f7f7fc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1220" media="(prefers-color-scheme: dark)" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="Your AI wardrobe: outfit ideas from the clothes you own." />
+    <title>Style Matrix</title>
   </head>
   <body>
     <div id="root"></div>

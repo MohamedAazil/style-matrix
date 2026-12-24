@@ -3,6 +3,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt
 import os
 import requests
+import time
 from jose.exceptions import JWTError, ExpiredSignatureError
 from sqlalchemy.orm import Session
 from transformers import CLIPProcessor, CLIPModel 
@@ -11,6 +12,9 @@ from app.ai.config import DEVICE
 from sqlalchemy import text
 from app.crud import get_user
 from app.database import get_db
+from app.models import Feedback
+from app.suggestion_hooks import SuggestionContext, extra_context, rerank
+from app.outfit_rules import SLOT_CATEGORIES, WASH_DAYS, feedback_adjustment, slots_for_prompt, style_context, wants_outer_layer
 from app.util import parse_pgvector , vector_to_pgvector
 from app.ai.recommendation.compatibility_model import CompatibilityModel
 from itertools import product
@@ -21,37 +25,52 @@ compatibility_model.eval()  # important for inference
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 data_path = os.path.join(BASE_DIR, "..", "data", "polyvore")
-embeddings = torch.load(os.path.join(data_path, "fashion_clip_embeddings.pt"), weights_only=False)
+compatibility_model.load_state_dict(
+    torch.load(os.path.join(data_path, "compatibility_model.pth"), map_location=DEVICE, weights_only=True)
+)
 CLIP_MODEL_ID = "patrickjohncyh/fashion-clip"
 processor = CLIPProcessor.from_pretrained(CLIP_MODEL_ID)
 clip_model = CLIPModel.from_pretrained(CLIP_MODEL_ID).to(DEVICE)
 clip_model.eval()
 
 security = HTTPBearer()
-SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 
 JWKS_URL = f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json"
-jwks = requests.get(JWKS_URL).json()
-algorithm = "ES256"
+JWKS_CACHE_SECONDS = 600
+# An unknown key ID can mean the keys were rotated, but limit refetches so
+# tokens with made-up key IDs can't trigger a request every time
+JWKS_MIN_REFETCH_SECONDS = 60
+jwks_cache = {"keys": [], "fetched_at": 0.0}
+
+def fetch_jwks():
+    response = requests.get(JWKS_URL, timeout=5)
+    response.raise_for_status()
+    keys = response.json().get("keys")
+    if not keys:
+        raise Exception("JWKS does not contain 'keys'")
+    jwks_cache["keys"] = keys
+    jwks_cache["fetched_at"] = time.monotonic()
+
+def find_key(kid):
+    return next((key for key in jwks_cache["keys"] if key["kid"] == kid), None)
 
 def get_public_key(token):
     header = jwt.get_unverified_header(token)
     kid = header.get("kid")
 
-    # Fetch JWKS
-    response = requests.get(JWKS_URL)
-    jwks = response.json()
-    keys = jwks.get("keys")
-    if not keys:
-        raise Exception("JWKS does not contain 'keys'")
+    age = time.monotonic() - jwks_cache["fetched_at"]
+    if not jwks_cache["keys"] or age > JWKS_CACHE_SECONDS:
+        fetch_jwks()
 
-    # Find matching key
-    for key in keys:
-        if key["kid"] == kid:
-            return key
+    key = find_key(kid)
+    if key is None and time.monotonic() - jwks_cache["fetched_at"] > JWKS_MIN_REFETCH_SECONDS:
+        fetch_jwks()
+        key = find_key(kid)
 
-    raise Exception("Public key not found")
+    if key is None:
+        raise Exception("Public key not found")
+    return key
 
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
@@ -70,40 +89,50 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         print("AUTH ERROR:", str(e))
         raise HTTPException(status_code=401, detail="Authentication failed")
 
-    except Exception as e: 
-        raise HTTPException(status_code=401, detail=f"invalid token {str(e)}")
     user_id = payload.get("sub")
     return user_id
 
-# replace with pytorch ai model 
-# - recommendation service 
-# - embedding service
-# - ranking service
-# - feedback service
-import random
+# How much the text prompt counts in an outfit's score, next to compatibility
+PROMPT_WEIGHT = 0.4
+# Text-to-image similarity rarely exceeds this, so treat it as a full prompt match
+MAX_PROMPT_SIMILARITY = 0.4
+# How much the weather and profile move the search, next to the prompt itself
+CONTEXT_WEIGHT = 0.25
+DEFAULT_PROMPT = "a stylish everyday outfit"
 
+def to_unit_tensor(embedding):
+    tensor = torch.tensor(embedding).view(1, -1).float().to(DEVICE)
+    return tensor / tensor.norm(dim=-1, keepdim=True)
 
-def rank_candidates(candidates):
-    scored = []
-    for c in candidates:
-        score = random.random()
-        scored.append({"outfit": c, "score": score})
+def prompt_score(item):
+    return max(0.0, min(float(item.similarity) / MAX_PROMPT_SIMILARITY, 1.0))
 
-    scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored
+def pair_compatibility(model, a, b):
+    # The model was trained on pairs in both orders, so average them
+    t_a, t_b = to_unit_tensor(a), to_unit_tensor(b)
+    with torch.no_grad():
+        return (model(t_a, t_b).item() + model(t_b, t_a).item()) / 2
 
-def generate_candidates(items):
-    tops = [i for i in items if i.category == "top"]
-    bottoms = [i for i in items if i.category == "bottom"]
+def clamp_score(score):
+    return max(0.0, min(score, 1.0))
 
-    candidates = []
-    for t in tops:
-        for b in bottoms:
-            candidates.append([t.id, b.id])
+def add_finishing_pieces(outfit, outfit_candidates, model, embeddings_cache):
+    """Adds the best layer, shoes and accessory that go with the outfit's main pieces."""
+    core = [embeddings_cache[piece["url"]] for piece in outfit.values()]
+    for slot in ("outer", "shoes", "accessory"):
+        best, best_score = None, None
+        for candidate in outfit_candidates.get(slot, []):
+            embedding = embeddings_cache.get(candidate.image_url)
+            if embedding is None:
+                continue
+            compatibility = sum(pair_compatibility(model, embedding, piece) for piece in core) / len(core)
+            score = (1 - PROMPT_WEIGHT) * compatibility + PROMPT_WEIGHT * prompt_score(candidate)
+            if best_score is None or score > best_score:
+                best, best_score = candidate, score
+        if best is not None:
+            outfit[slot] = {"id": best.id, "url": best.image_url}
 
-    return candidates
-
-def get_top_compatible_outfits(outfit_candidates, model, embeddings_cache):
+def get_top_compatible_outfits(outfit_candidates, model, embeddings_cache, feedback=None):
     combinations = []
 
     # 1️⃣ Handle top+bottom combos
@@ -118,12 +147,12 @@ def get_top_compatible_outfits(outfit_candidates, model, embeddings_cache):
         if e_top is None or e_bottom is None:
             continue
 
-        t_top = torch.tensor(e_top).view(1, -1).float().to(DEVICE)
-        t_bottom = torch.tensor(e_bottom).view(1, -1).float().to(DEVICE)
+        compatibility = pair_compatibility(model, e_top, e_bottom)
 
-        with torch.no_grad():
-            score_tb = model(t_top, t_bottom).item()
-        
+        prompt = (prompt_score(top) + prompt_score(bottom)) / 2
+        score_tb = (1 - PROMPT_WEIGHT) * compatibility + PROMPT_WEIGHT * prompt
+        score_tb = clamp_score(score_tb + feedback_adjustment([top.id, bottom.id], feedback))
+
         combinations.append({
             "score": score_tb,
             "outfit": {
@@ -138,10 +167,8 @@ def get_top_compatible_outfits(outfit_candidates, model, embeddings_cache):
         if e_full is None:
             continue
 
-        t_full = torch.tensor(e_full).view(1, -1).float().to(DEVICE)
-
-        with torch.no_grad():
-            score_full = model(t_full, t_full).item()  # score against itself or just use vector norm
+        # A single piece has nothing to pair with, so only the prompt applies
+        score_full = clamp_score(prompt_score(full) + feedback_adjustment([full.id], feedback))
 
         combinations.append({
             "score": score_full,
@@ -152,15 +179,17 @@ def get_top_compatible_outfits(outfit_candidates, model, embeddings_cache):
 
     # 3️⃣ Sort and return top 5
     combinations.sort(key=lambda x: x["score"], reverse=True)
-    return combinations[:5]
+    top_outfits = combinations[:5]
 
-def suggest_outfit_from_text(prompt: str, db: Session, user_id: str):
-    user = get_user(db, user_id)
-    print("user id", user.id)
-    
-    # 1. Encode the text prompt
-    text_inputs = processor(text=[prompt], return_tensors="pt", padding=True).to(DEVICE)
-    
+    # 4️⃣ Finish the winners, which leaves the main pieces deciding the ranking
+    for combination in top_outfits:
+        add_finishing_pieces(combination["outfit"], outfit_candidates, model, embeddings_cache)
+    return top_outfits
+
+def encode_text(prompt: str):
+    # CLIP accepts 77 tokens at most, so long prompts have to be cut
+    text_inputs = processor(text=[prompt], return_tensors="pt", padding=True, truncation=True).to(DEVICE)
+
     with torch.no_grad():
         outputs = clip_model.get_text_features(**text_inputs)
 
@@ -173,68 +202,84 @@ def suggest_outfit_from_text(prompt: str, db: Session, user_id: str):
         text_features = outputs[0]
 
     # Normalize
-    text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+    return text_features / text_features.norm(dim=-1, keepdim=True)
+
+def suggest_outfit_from_text(prompt: str, db: Session, user_id: str, weather: dict | None = None, profile: dict | None = None, personalize: bool = True):
+    user = get_user(db, user_id)
+    prompt = prompt.strip() or DEFAULT_PROMPT
+    hook_context = SuggestionContext(
+        db=db, user_db_id=user.id, prompt=prompt, weather=weather, profile=profile, personalize=personalize,
+    )
+
+    # 1. Encode the text prompt, leaning it towards the weather, profile and any feature hooks
+    text_features = encode_text(prompt)
+    context = ", ".join(part for part in (style_context(weather, profile), extra_context(hook_context)) if part)
+    if context:
+        text_features = (1 - CONTEXT_WEIGHT) * text_features + CONTEXT_WEIGHT * encode_text(context)
+        text_features = text_features / text_features.norm(dim=-1, keepdim=True)
 
     # Convert to list (NO flatten)
     text_vector = text_features[0].cpu().numpy().tolist()
 
-    print("Text dim:", len(text_vector))
-
     # 2. Get Candidates
-    full_body_keywords = ["dress", "jumpsuit", "romper", "onesie", "kaftan", "sundress"]
-    if any(word in prompt.lower() for word in full_body_keywords):
-        slots = ["full"]
-    else:
-        slots = ["top", "bottom"]
     outfit_candidates = {}
     local_embeddings_cache = {} # This will store the vectors for the scorer
-    print("Text dim:", len(text_vector))
 
-    slotMapping = {
-        "top": (1, 20),
-        "bottom": (21, 36),
-        "full": (36, 50),
-    }
-    for slot in slots:
-        # Note: Added category filter back in so 'top' doesn't return 'shoes'
+    def find_candidates(categories):
         query = text("""
-            WITH scored_items AS(
-                SELECT 
-                    id,
-                    image_url, 
-                    category, 
-                    embedding, 
-                    COALESCE(EXTRACT(DAY FROM (NOW() - last_worn_date)), 100) as last_worn_days, 
-                    (1 - (embedding <=> :text_emb)) as similarity
-                FROM clothing_items
-                WHERE user_id = :user_id
-                AND category::int BETWEEN :start AND :end
-            )
-            SELECT id, image_url, category, similarity, embedding,
-            (similarity * (1.0 / GREATEST(1.0, 5.0 - last_worn_days))) as final_rank_score   
-            FROM scored_items
-            ORDER BY final_rank_score DESC
-            LIMIT 5 
+            SELECT
+                id,
+                image_url,
+                category,
+                embedding,
+                (1 - (embedding <=> :text_emb)) as similarity
+            FROM clothing_items
+            WHERE user_id = :user_id
+            AND category::int = ANY(:categories)
+            AND embedding IS NOT NULL
+            AND resale_status IS DISTINCT FROM 'sold'
+            -- Items in the wash stay out of suggestions, matching the wardrobe page
+            AND (last_worn_date IS NULL OR last_worn_date <= NOW() - make_interval(days => :wash_days))
+            ORDER BY similarity DESC
+            LIMIT 5
         """)
-        
+
         results = db.execute(query, {
-            "text_emb": vector_to_pgvector(text_vector), 
+            "text_emb": vector_to_pgvector(text_vector),
             "user_id": user.id,
-            "start": slotMapping[slot][0],
-            "end": slotMapping[slot][1],
+            "categories": categories,
+            "wash_days": WASH_DAYS,
         }).fetchall()
 
-        outfit_candidates[slot] = results
-        
         # Fill the cache with the 512-dim vectors from the DB
         for row in results:
             local_embeddings_cache[row.image_url] = parse_pgvector(row.embedding)
+        return results
+
+    for slot in slots_for_prompt(prompt):
+        outfit_candidates[slot] = find_candidates(SLOT_CATEGORIES[slot])
+
+    # A jacket can still be the top for someone with nothing else clean
+    if "top" in outfit_candidates and not outfit_candidates["top"]:
+        outfit_candidates["top"] = find_candidates(SLOT_CATEGORIES["outer"])
+    elif wants_outer_layer(prompt, weather):
+        outfit_candidates["outer"] = find_candidates(SLOT_CATEGORIES["outer"])
+    outfit_candidates["shoes"] = find_candidates(SLOT_CATEGORIES["shoes"])
+    outfit_candidates["accessory"] = find_candidates(SLOT_CATEGORIES["accessory"])
+
+    feedback = [
+        (row.items, row.reward)
+        for row in db.query(Feedback).filter(Feedback.user_id == user.id)
+        if row.items
+    ]
 
     # 3. Use the Compatibility Model
     outfits = get_top_compatible_outfits(
         outfit_candidates=outfit_candidates,
         model=compatibility_model,
-        embeddings_cache=local_embeddings_cache # Pass the freshly pulled vectors
+        embeddings_cache=local_embeddings_cache, # Pass the freshly pulled vectors
+        feedback=feedback,
     )
-    
-    return outfits
+
+    # 4. Let registered features (e.g. the taste model) adjust the ranking
+    return rerank(hook_context, outfits)

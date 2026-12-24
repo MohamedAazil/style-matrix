@@ -1,190 +1,245 @@
-// import { useEffect, useState } from "react";
-
-// export default function Wardrobe() {
-//   const [images, setImages] = useState<string[]>([]);
-
-//   useEffect(() => {
-//     fetch("http://127.0.0.1:8000/images")
-//       .then((res) => res.json())
-//       .then((data) => setImages(data.images))
-//       .catch((err) => console.error(err));
-//   }, []);
-
-//   return (
-//     <div className="grid grid-cols-3 gap-4">
-//       {images.map((img, index) => (
-//         <img
-//           key={index}
-//           src={`http://127.0.0.1:8000/uploads/${img}`}
-//           className="w-full h-40 object-cover"
-//         />
-//       ))}
-//     </div>
-//   );
-// }
-
-
-
-
-
-// import { useEffect, useState } from "react";
-
-// export default function Wardrobe() {
-//   const [images, setImages] = useState<string[]>([]);
-
-//   useEffect(() => {
-//     fetch("http://127.0.0.1:8000/images")
-//       .then((res) => res.json())
-//       .then((data) => setImages(data.images))
-//       .catch((err) => console.error(err));
-//   }, []);
-
-//   return (
-//     <div className="grid grid-cols-4 gap-4">
-//       {images.map((img, index) => (
-//         <img
-//           key={index}
-//           src={`http://127.0.0.1:8000/uploads/${img}`}
-//           className="w-full h-40 object-cover rounded"
-//         />
-//       ))}
-//     </div>
-//   );
-// }
-
-
-
-
-
-
-// import { useEffect, useState } from "react";
-
-// export default function Wardrobe() {
-//   const [images, setImages] = useState<any[]>([]);
-
-  
-//   useEffect(() => {
-//     fetch("http://127.0.0.1:8000/items")
-//       .then((res) => res.json())
-//       .then((data) => {
-//         setImages(data);
-//       })
-//       .catch((err) => console.error("Fetch error:", err));
-//   }, []);
-
-//   return (
-//     <div className="grid grid-cols-4 gap-4">
-//       {images.map((item, index) => (
-//         <div key={index} className="border p-2 rounded">
-//           <img
-//             src={item.image_url}
-//             alt="clothing"
-//             className="w-full h-40 object-cover rounded"
-//           />
-//           <p className="text-sm mt-2 text-center">
-//             Category: {item.category}
-//           </p>
-//         </div>
-//       ))}
-//     </div>
-//   );
-// }
-
-
-import { useAppContext } from "@/context/AppContext";
+import { Button } from "@/components/ui/button";
+import { EmptyState, PageHeader, SkeletonGrid } from "@/components/ui/page-states";
+import { useToast } from "@/context/ToastContext";
+import { useApi } from "@/hooks/useApi";
+import { getCategoryName, SLOT_LABELS, WARDROBE_SLOTS } from "@/lib/categories";
+import type { ClothingItem, ItemsResponse, WardrobeSlot } from "@/types";
+import { isFeatureEnabled, useFeatures } from "@/lib/features";
+import { Droplets, Pencil, Plus, Shirt, Tag } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import ItemEditor from "./ItemEditor";
+
+type WardrobeTab = "available" | "laundry";
+
+const PAGE_SIZE = 24;
+
+const itemsPath = (tab: WardrobeTab, slot: WardrobeSlot | null, offset: number) => {
+  const params = new URLSearchParams({ status: tab, limit: String(PAGE_SIZE), offset: String(offset) });
+  if (slot) params.set("slot", slot);
+  return `/wardrobe/items?${params}`;
+};
+
+const chipClass = (active: boolean) =>
+  `rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+    active ? "bg-primary border-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground"
+  }`;
 
 export default function Wardrobe() {
-  const [images, setImages] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"available" | "laundry">("available");
-  const { BACKEND_URL, session } = useAppContext();
+  const [activeTab, setActiveTab] = useState<WardrobeTab>("available");
+  const [slot, setSlot] = useState<WardrobeSlot | null>(null);
+  const [reloadCount, setReloadCount] = useState(0);
+  const [data, setData] = useState<(ItemsResponse & { requestKey: string }) | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [editing, setEditing] = useState<ClothingItem | null>(null);
+  const [washing, setWashing] = useState<number | null>(null);
+  const { apiJson, isReady } = useApi();
+  const { showToast } = useToast();
+  const { data: features } = useFeatures();
+  const tryOnOn = isFeatureEnabled(features, "try_on");
+  const resaleOn = isFeatureEnabled(features, "resale");
+
+  // The command palette opens a piece here by passing it in the navigation state
+  const location = useLocation();
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const paletteItem = (location.state as { editItem?: ClothingItem } | null)?.editItem ?? null;
+  const openItem = editing ?? (paletteItem && dismissedKey !== location.key ? paletteItem : null);
+  const closeEditor = () => {
+    setEditing(null);
+    setDismissedKey(location.key);
+  };
+
+  const requestKey = `${activeTab}|${slot}|${reloadCount}`;
 
   useEffect(() => {
-    const fetchWardrobe = async () => {
-      try {
-        const response = await fetch(`${BACKEND_URL}/api/wardrobe/items?count=100`, {
-          headers: {
-            "Authorization": `Bearer ${session?.access_token}`
-          }
-        });
-        
-        if (!response.ok) throw new Error("Failed to fetch");
-        const data = await response.json();
-        setImages(data?.results || []);
-      } catch (err) {
+    if (!isReady) return;
+    let isCurrent = true;
+
+    apiJson<ItemsResponse>(itemsPath(activeTab, slot, 0))
+      .then((response) => {
+        if (isCurrent) setData({ ...response, requestKey });
+      })
+      .catch((err) => {
         console.error("Fetch error:", err);
-      } finally {
-        setLoading(false);
-      }
+        if (isCurrent) setFailedKey(requestKey);
+      });
+
+    return () => {
+      isCurrent = false;
     };
+  }, [activeTab, slot, requestKey, isReady, apiJson]);
 
-    if (session) {
-      fetchWardrobe();
+  const reload = () => setReloadCount((count) => count + 1);
+
+  const loadMore = async () => {
+    if (!data) return;
+    setLoadingMore(true);
+    try {
+      const next = await apiJson<ItemsResponse>(itemsPath(activeTab, slot, data.results.length));
+      setData({ ...next, results: [...data.results, ...next.results], requestKey });
+    } catch (err) {
+      console.error(err);
+      showToast("Couldn't load more items. Please try again.", { isError: true });
+    } finally {
+      setLoadingMore(false);
     }
-  }, [session, BACKEND_URL]);
+  };
 
-  // --- 3-Day Cooldown Math ---
-  const now = new Date();
-  
-  const availableItems = images.filter(item => {
-    if (!item.last_worn_date) return true; // Never worn = Available
-    const diffDays = (now.getTime() - new Date(item.last_worn_date).getTime()) / (1000 * 3600 * 24);
-    return diffDays >= 3; 
-  });
+  const markWashed = async (item: ClothingItem) => {
+    setWashing(item.id);
+    try {
+      await apiJson("/wardrobe/wash", "POST", { item_ids: [item.id] });
+      showToast(`${getCategoryName(item.category)} is clean and back in your wardrobe.`);
+      reload();
+    } catch (err) {
+      console.error(err);
+      showToast("Couldn't update this item. Please try again.", { isError: true });
+    } finally {
+      setWashing(null);
+    }
+  };
 
-  const laundryItems = images.filter(item => {
-    if (!item.last_worn_date) return false;
-    const diffDays = (now.getTime() - new Date(item.last_worn_date).getTime()) / (1000 * 3600 * 24);
-    return diffDays < 5; // Worn recently = In the Wash
-  });
-
-  if (loading) return <div className="text-gray-500 mt-10">Loading your closet...</div>;
-  if (images.length === 0) return <div className="text-gray-500 mt-10">Your closet is empty. Add some items!</div>;
-
-  const displayItems = activeTab === "available" ? availableItems : laundryItems;
+  const hasFailed = failedKey === requestKey;
+  const isLoading = !hasFailed && data?.requestKey !== requestKey;
+  // Keep the last counts on screen while switching tabs
+  const counts = data?.counts;
 
   return (
-    <div className="mt-6">
-      {/* Dropdown Menu Header */}
-      <div className="flex justify-between items-center mb-6">
-        <h2 className="text-2xl font-bold">My Wardrobe</h2>
-        <select 
-          value={activeTab} 
-          onChange={(e) => setActiveTab(e.target.value as "available" | "laundry")}
-          className="bg-white z-10 cursor-pointer border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-indigo-500 focus:border-indigo-500 block p-2.5 shadow-sm"
-        >
-          <option value="available">Available ({availableItems.length})</option>
-          <option value="laundry">In the Wash ({laundryItems.length})</option>
-        </select>
+    <div>
+      <PageHeader title="My Wardrobe" description="Your clothes, and what's in the wash.">
+        <Button asChild><Link to="/upload"><Plus /> Add clothes</Link></Button>
+      </PageHeader>
+
+      <div role="tablist" className="flex gap-1 mb-4 border-b">
+        {([["available", "Available"], ["laundry", "In the Wash"]] as const).map(([tab, label]) => (
+          <button
+            key={tab}
+            role="tab"
+            aria-selected={activeTab === tab}
+            onClick={() => setActiveTab(tab)}
+            className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${
+              activeTab === tab ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {label}{counts && ` (${counts[tab]})`}
+          </button>
+        ))}
       </div>
 
-      {displayItems.length === 0 ? (
-        <div className="text-gray-500 mt-10 italic">
-          {activeTab === "available" ? "No clean clothes available!" : "Nothing in the laundry right now."}
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-6">
-          {displayItems.map((item, index) => (
-            <div key={index} className={`rounded-lg overflow-hidden shadow-sm border border-gray-200 bg-white relative ${activeTab === 'laundry' ? 'opacity-60 grayscale' : ''}`}>
-              <img
-                src={item.image_url} 
-                alt="Clothing item"
-                className="w-full h-48 object-cover"
-              />
-              <div className="p-3 text-sm text-gray-700 font-medium border-t border-gray-100">
-                Category: {item.category} 
-              </div>
-              
-              {/* Red Timestamp overlay for laundry items */}
-              {activeTab === 'laundry' && item.last_worn_date && (
-                <div className="absolute top-0 left-0 w-full bg-red-500/90 text-white text-[10px] uppercase font-bold text-center py-1">
-                  Worn: {new Date(item.last_worn_date).toLocaleDateString()}
+      <div className="flex flex-wrap gap-2 mb-6">
+        <button aria-pressed={slot === null} onClick={() => setSlot(null)} className={chipClass(slot === null)}>All</button>
+        {WARDROBE_SLOTS.map((value) => (
+          <button key={value} aria-pressed={slot === value} onClick={() => setSlot(value)} className={chipClass(slot === value)}>
+            {SLOT_LABELS[value]}
+          </button>
+        ))}
+      </div>
+
+      {isLoading && <SkeletonGrid />}
+
+      {hasFailed && (
+        <EmptyState icon={Shirt} title="Couldn't load your closet" description="Check your connection and try again.">
+          <Button onClick={reload}>Try again</Button>
+        </EmptyState>
+      )}
+
+      {!isLoading && !hasFailed && data && data.results.length === 0 && (
+        data.counts.available + data.counts.laundry === 0 && !slot ? (
+          <EmptyState icon={Shirt} title="Your closet is empty" description="Add your first item and we'll sort it into the right category.">
+            <Button asChild><Link to="/upload">Add your first item</Link></Button>
+          </EmptyState>
+        ) : (
+          <EmptyState
+            icon={activeTab === "available" ? Shirt : Droplets}
+            title={activeTab === "available" ? "Nothing clean here right now" : "Nothing in the wash here"}
+            description={slot ? "Try another category." : undefined}
+          />
+        )
+      )}
+
+      {!isLoading && !hasFailed && data && data.results.length > 0 && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+            {data.results.map((item) => (
+              <div key={item.id} className="group rounded-2xl border bg-card overflow-hidden flex flex-col shadow-xs transition-shadow hover:shadow-md">
+                <div className="relative aspect-square overflow-hidden bg-tile">
+                  <img
+                    src={item.image_url}
+                    alt={item.name || getCategoryName(item.category)}
+                    loading="lazy"
+                    className={`w-full h-full object-contain transition-transform duration-300 group-hover:scale-[1.03] ${item.in_wash ? "opacity-60 grayscale" : ""}`}
+                  />
+                  <button
+                    onClick={() => setEditing(item)}
+                    aria-label={`Edit ${item.name || getCategoryName(item.category)}`}
+                    className="absolute top-2 right-2 rounded-full bg-black/60 p-2 text-white backdrop-blur hover:bg-black/80"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
                 </div>
-              )}
+                <div className="p-3 grow flex flex-col gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{item.name || getCategoryName(item.category)}</p>
+                    {item.name && <p className="text-xs text-muted-foreground truncate">{getCategoryName(item.category)}</p>}
+                    {item.in_wash && item.last_worn_date && (
+                      <p className="text-xs text-muted-foreground">Worn {new Date(item.last_worn_date).toLocaleDateString()}</p>
+                    )}
+                  </div>
+                  {item.in_wash && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={washing === item.id}
+                      onClick={() => markWashed(item)}
+                      className="mt-auto"
+                    >
+                      <Droplets /> Mark as washed
+                    </Button>
+                  )}
+                  {(tryOnOn || resaleOn) && (
+                    <div className="mt-auto flex gap-1 -mx-1 -mb-1 pt-1">
+                      {tryOnOn && (
+                        <Button size="xs" variant="ghost" asChild className="text-muted-foreground">
+                          <Link to={`/try-on?items=${item.id}`} aria-label={`Try on ${item.name || getCategoryName(item.category)}`}><Shirt /> Try on</Link>
+                        </Button>
+                      )}
+                      {resaleOn && (
+                        <Button size="xs" variant="ghost" asChild className="text-muted-foreground">
+                          <Link to={`/resell?item=${item.id}`} aria-label={`Resell ${item.name || getCategoryName(item.category)}`}><Tag /> Resell</Link>
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {data.results.length < data.total && (
+            <div className="flex justify-center mt-6">
+              <Button variant="secondary" disabled={loadingMore} onClick={loadMore}>
+                {loadingMore ? "Loading..." : `Load more (${data.total - data.results.length} left)`}
+              </Button>
             </div>
-          ))}
-        </div>
+          )}
+        </>
+      )}
+
+      {openItem && (
+        <ItemEditor
+          key={openItem.id}
+          item={openItem}
+          onClose={closeEditor}
+          onSaved={() => {
+            closeEditor();
+            reload();
+          }}
+          onDeleted={() => {
+            closeEditor();
+            reload();
+          }}
+        />
       )}
     </div>
   );

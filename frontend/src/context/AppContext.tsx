@@ -1,16 +1,26 @@
+import { resetPlan } from "@/lib/money/api";
+import { isPublicPath } from "@/lib/publicRoutes";
 import { supabase } from "@/lib/supabaseClient";
 import type { Session, User } from "@supabase/supabase-js";
 import {
   createContext,
   useContext,
   useEffect,
+  useCallback,
   useState,
   type ReactNode,
 } from "react";
 import { useNavigate as useNavigateRouter } from "react-router-dom";
-//import { BrowserRouter } from "react-router-dom";
+import { useToast } from "./ToastContext";
 
-type UserProfile = any;
+interface UserProfile {
+  id: string;
+  gender: string | null;
+  body_type: string | null;
+  height: number | null;
+  weight: number | null;
+  skin_tone: string | null;
+}
 
 const useNavigate = useNavigateRouter;
 interface AppContextType {
@@ -21,7 +31,7 @@ interface AppContextType {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   getUserDetails: (session: Session) => Promise<void>;
-  signup: (email: string, password: string) => Promise<void>;
+  signup: (email: string, password: string, name: string) => Promise<void>;
   BACKEND_URL: string;
   userProfile: UserProfile | null;
 }
@@ -38,6 +48,7 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
   const [session, setSession] = useState<Session | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const navigate = useNavigate();
+  const { showToast } = useToast();
 
   const configureSessionUserData = (currentSession: Session | null) => {
     setSession(currentSession);
@@ -48,13 +59,15 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
     let isInitialized = false;
     const handleSession = async (session: Session | null) => {
       if (!session) {
-        navigate("/login");
+        // Share links stay open to visitors who aren't signed in
+        if (!isPublicPath(window.location.pathname)) navigate("/login");
         return;
       }
       configureSessionUserData(session);
       if (!isInitialized) {
         isInitialized = true;
-        await getUserDetails(session);
+        // Not awaited: Supabase waits for this callback before finishing sign-in
+        getUserDetails(session);
       }
     };
 
@@ -68,14 +81,24 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
     );
 
     return () => listener?.subscription?.unsubscribe();
+    // Subscribe once on startup, not again each time these functions are recreated
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const signup = async (email: string, password: string) => {
-    const { data, error } = await supabase.auth.signUp({ email, password }); 
+  const signup = async (email: string, password: string, name: string) => {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { name } },
+    });
 
     if (error) throw error;
+    // With email confirmation on, there is no session until the link is clicked
+    if (!data.session) {
+      showToast("Check your email to confirm your account, then sign in.");
+      return;
+    }
     configureSessionUserData(data.session);
-    navigate("/");
   };
 
   const login = async (email: string, password: string) => {
@@ -85,15 +108,16 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
     });
     if (error) throw error;
     configureSessionUserData(data.session);
-    navigate("/");
   };
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
+    resetPlan();
     await supabase.auth.signOut();
-    configureSessionUserData(null);
-  };
+    setSession(null);
+    setUser(null);
+  }, []);
 
-  const getUserDetails = async (session: any) => {
+  const getUserDetails = async (session: Session) => {
     if (!session) {
       navigate("/login");
       return;
@@ -118,12 +142,11 @@ export const AppContextProvider = ({ children }: AppContextProviderProps) => {
       if (!httpResponse.ok) throw new Error("Something went wrong");
 
       const responseData = await httpResponse.json();
-      setUserProfile(responseData?.data);
+      setUserProfile(responseData);
     } catch (error) {
       console.error("Failed to fetch user details:", error);
     }
   };
-  // const navigate = useNavigate()
 
   return (
     <AppContext.Provider
